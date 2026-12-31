@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Video chat</title>
+<link rel="manifest" href="/manifest.json">
+<style>
+*{box-sizing:border-box}
+body{margin:0;height:100dvh;display:flex;flex-direction:column;background:#10243a;color:#fff;font:16px system-ui,sans-serif}
+main{flex:1;position:relative;min-height:0}
+#remote{width:100%;height:100%;object-fit:cover}
+#local{position:absolute;right:12px;bottom:12px;width:30%;max-width:160px;border-radius:12px;transform:scaleX(-1)}
+p{margin:0;padding:10px;text-align:center}
+nav{display:flex;gap:8px;padding:12px}
+button{flex:1;padding:16px;border:0;border-radius:12px;font:inherit;font-weight:600;background:#ffd23f;color:#10243a}
+#stop{background:#dfe7ef}
+#report{background:#e5484d;color:#fff}
+button:disabled{opacity:.4}
+</style>
+</head>
+<body>
+<p id="status">18+ only. Don't share personal details. Nudity and abuse get you banned.</p>
+<main>
+  <video id="remote" autoplay playsinline></video>
+  <video id="local" autoplay playsinline muted></video>
+</main>
+<nav>
+  <button id="next">I am 18+, start</button>
+  <button id="stop" disabled>Stop</button>
+  <button id="report" disabled>Report</button>
+</nav>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const socket = io();
+let stream, pc, queue = [], banned = false;
+const say = t => $('status').textContent = t;
+
+function reset() {
+  if (pc) pc.close();
+  pc = null;
+  queue = [];
+  $('remote').srcObject = null;
+  $('report').disabled = true;
+}
+function find() {
+  reset();
+  say('Looking for someone...');
+  $('next').textContent = 'Next';
+  $('stop').disabled = false;
+  socket.emit('find');
+}
+$('next').onclick = async () => {
+  if (banned) return;
+  try {
+    stream = stream || await navigator.mediaDevices.getUserMedia({video: true, audio: true});
+  } catch (e) {
+    return say('Allow camera and microphone in your browser settings, then try again.');
+  }
+  $('local').srcObject = stream;
+  find();
+};
+$('stop').onclick = () => {
+  socket.emit('stop');
+  reset();
+  $('stop').disabled = true;
+  say('Stopped.');
+};
+$('report').onclick = () => {
+  socket.emit('report');
+  find();
+};
+
+socket.on('matched', async caller => {
+  say('Connected');
+  $('report').disabled = false;
+  pc = new RTCPeerConnection({iceServers: [{urls: 'stun:stun.l.google.com:19302'}]});
+  stream.getTracks().forEach(t => pc.addTrack(t, stream));
+  pc.ontrack = e => $('remote').srcObject = e.streams[0];
+  pc.onicecandidate = e => e.candidate && socket.emit('signal', {ice: e.candidate});
+  if (caller) {
+    await pc.setLocalDescription(await pc.createOffer());
+    socket.emit('signal', {sdp: pc.localDescription});
+  }
+});
+socket.on('signal', async d => {
+  if (!pc) return;
+  if (d.ice) {
+    if (pc.remoteDescription) await pc.addIceCandidate(d.ice);
+    else queue.push(d.ice);
+    return;
+  }
+  await pc.setRemoteDescription(d.sdp);
+  for (const c of queue.splice(0)) await pc.addIceCandidate(c);
+  if (d.sdp.type === 'offer') {
+    await pc.setLocalDescription(await pc.createAnswer());
+    socket.emit('signal', {sdp: pc.localDescription});
+  }
+});
+socket.on('left', () => find());
+socket.on('banned', () => {
+  banned = true;
+  reset();
+  say('You were reported and can no longer use this app.');
+});
+</script>
+</body>
+</html>

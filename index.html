@@ -17,10 +17,14 @@ button{flex:1;padding:16px;border:0;border-radius:12px;font:inherit;font-weight:
 #stop{background:#dfe7ef}
 #report{background:#e5484d;color:#fff}
 button:disabled{opacity:.4}
+#remote.blur{filter:blur(30px)}
+main{overflow:hidden}
 </style>
 </head>
 <body>
-<p id="status">18+ only. Don't share personal details. Nudity and abuse get you banned.</p>
+<p id="status">18+ only. Don't share personal details. Nudity and abuse get you banned. Others can record the screen. <a href="/privacy.html" style="color:#ffd23f">Privacy</a></p>
+<p>I am: <label><input type="radio" name="me" value="male"> Male</label> <label><input type="radio" name="me" value="female"> Female</label> </p>
+<p>Show me: <label><input type="radio" name="want" value="male"> Male</label> <label><input type="radio" name="want" value="female"> Female</label> </p>
 <main>
   <video id="remote" autoplay playsinline></video>
   <video id="local" autoplay playsinline muted></video>
@@ -28,6 +32,7 @@ button:disabled{opacity:.4}
 <nav>
   <button id="next">I am 18+, start</button>
   <button id="stop" disabled>Stop</button>
+  <button id="unblur" disabled>Unblur</button>
   <button id="report" disabled>Report</button>
 </nav>
 <script src="/socket.io/socket.io.js"></script>
@@ -37,22 +42,40 @@ const socket = io();
 let stream, pc, queue = [], banned = false;
 const say = t => $('status').textContent = t;
 
+let timer, mine = false, theirs = false;
+function show() {
+  if (mine && theirs) $('remote').classList.remove('blur');
+}
+$('unblur').onclick = () => {
+  mine = true;
+  $('unblur').disabled = true;
+  socket.emit('signal', {unblur: true});
+  say(theirs ? 'Connected' : 'Waiting for the other person to unblur...');
+  show();
+};
+
 function reset() {
+  clearTimeout(timer);
+  mine = theirs = false;
+  $('unblur').disabled = true;
+  $('remote').classList.add('blur');
   if (pc) pc.close();
   pc = null;
   queue = [];
   $('remote').srcObject = null;
   $('report').disabled = true;
 }
+const pick = n => document.querySelector(`input[name=${n}]:checked`)?.value;
 function find() {
   reset();
   say('Looking for someone...');
   $('next').textContent = 'Next';
   $('stop').disabled = false;
-  socket.emit('find');
+  socket.emit('find', {me: pick('me'), want: pick('want')});
 }
 $('next').onclick = async () => {
   if (banned) return;
+  if (!pick('me') || !pick('want')) return say('Select your gender and who you want to meet.');
   try {
     stream = stream || await navigator.mediaDevices.getUserMedia({video: true, audio: true});
   } catch (e) {
@@ -75,6 +98,7 @@ $('report').onclick = () => {
 socket.on('matched', async caller => {
   say('Connected');
   $('report').disabled = false;
+  timer = setTimeout(() => $('unblur').disabled = false, 10000);
   pc = new RTCPeerConnection({iceServers: [{urls: 'stun:stun.l.google.com:19302'}]});
   stream.getTracks().forEach(t => pc.addTrack(t, stream));
   pc.ontrack = e => $('remote').srcObject = e.streams[0];
@@ -86,6 +110,13 @@ socket.on('matched', async caller => {
 });
 socket.on('signal', async d => {
   if (!pc) return;
+  if (d.unblur) {
+    theirs = true;
+    if (!mine) say('The other person wants to unblur.');
+    else say('Connected');
+    show();
+    return;
+  }
   if (d.ice) {
     if (pc.remoteDescription) await pc.addIceCandidate(d.ice);
     else queue.push(d.ice);

@@ -16,6 +16,9 @@ nav{display:flex;gap:8px;padding:12px}
 button{flex:1;padding:16px;border:0;border-radius:12px;font:inherit;font-weight:600;background:#ffd23f;color:#10243a}
 #stop{background:#dfe7ef}
 #report{background:#e5484d;color:#fff}
+.row{display:flex;gap:8px;padding:0 12px 8px}
+#key{flex:1;min-width:0;padding:12px;border:0;border-radius:12px;font:inherit}
+#add,#words button{flex:none;padding:12px 16px}
 button:disabled{opacity:.4}
 #remote.blur{filter:blur(30px)}
 main{overflow:hidden}
@@ -25,6 +28,8 @@ main{overflow:hidden}
 <p id="status">18+ only. Don't share personal details. Nudity and abuse get you banned. Others can record the screen. <a href="/privacy.html" style="color:#ffd23f">Privacy</a></p>
 <p>I am: <label><input type="radio" name="me" value="male"> Male</label> <label><input type="radio" name="me" value="female"> Female</label> </p>
 <p>Show me: <label><input type="radio" name="want" value="male"> Male</label> <label><input type="radio" name="want" value="female"> Female</label> </p>
+<div class="row"><input id="key" maxlength="10" placeholder="Keyword (max 10 letters)"><button id="add">Add</button></div>
+<div class="row" id="words"></div>
 <main>
   <video id="remote" autoplay playsinline></video>
   <video id="local" autoplay playsinline muted></video>
@@ -44,13 +49,14 @@ const say = t => $('status').textContent = t;
 
 let timer, mine = false, theirs = false;
 function show() {
-  if (mine && theirs) $('remote').classList.remove('blur');
+  $('remote').classList.toggle('blur', !(mine && theirs));
+  $('unblur').textContent = mine ? 'Blur' : 'Unblur';
+  say(mine && !theirs ? 'Waiting for the other person to unblur...'
+    : theirs && !mine ? 'The other person wants to unblur.' : 'Connected');
 }
 $('unblur').onclick = () => {
-  mine = true;
-  $('unblur').disabled = true;
-  socket.emit('signal', {unblur: true});
-  say(theirs ? 'Connected' : 'Waiting for the other person to unblur...');
+  mine = !mine;
+  socket.emit('signal', {unblur: mine});
   show();
 };
 
@@ -58,6 +64,7 @@ function reset() {
   clearTimeout(timer);
   mine = theirs = false;
   $('unblur').disabled = true;
+  $('unblur').textContent = 'Unblur';
   $('remote').classList.add('blur');
   if (pc) pc.close();
   pc = null;
@@ -65,13 +72,30 @@ function reset() {
   $('remote').srcObject = null;
   $('report').disabled = true;
 }
+let keys = [];
+function draw() {
+  $('words').replaceChildren(...keys.map(k => {
+    const b = document.createElement('button');
+    b.textContent = k + ' ✕';
+    b.onclick = () => { keys = keys.filter(x => x !== k); draw(); };
+    return b;
+  }));
+  $('add').disabled = keys.length >= 2;
+}
+$('add').onclick = () => {
+  const k = $('key').value.trim().toLowerCase();
+  if (!k || keys.includes(k) || keys.length >= 2) return;
+  keys.push(k);
+  $('key').value = '';
+  draw();
+};
 const pick = n => document.querySelector(`input[name=${n}]:checked`)?.value;
 function find() {
   reset();
   say('Looking for someone...');
   $('next').textContent = 'Next';
   $('stop').disabled = false;
-  socket.emit('find', {me: pick('me'), want: pick('want')});
+  socket.emit('find', {me: pick('me'), want: pick('want'), keys});
 }
 $('next').onclick = async () => {
   if (banned) return;
@@ -110,10 +134,8 @@ socket.on('matched', async caller => {
 });
 socket.on('signal', async d => {
   if (!pc) return;
-  if (d.unblur) {
-    theirs = true;
-    if (!mine) say('The other person wants to unblur.');
-    else say('Connected');
+  if ('unblur' in d) {
+    theirs = d.unblur;
     show();
     return;
   }
